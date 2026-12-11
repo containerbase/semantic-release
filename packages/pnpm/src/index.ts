@@ -19,9 +19,12 @@ type PluginConfig = unknown;
  */
 const publishRetryDelays = [60_000, 120_000, 240_000];
 
-/** Transient errors of the Sigstore provenance services and the npm registry. */
+/**
+ * Transient errors of the Sigstore provenance services and the npm registry, which pnpm reports as
+ * `E502` on publish and as `ERR_PNPM_FETCH_502` on the version lookup.
+ */
 const transientPublishError =
-  /TLOG_CREATE_ENTRY_ERROR|CA_CREATE_SIGNING_CERTIFICATE_ERROR|\bE50[0234]\b/;
+  /TLOG_CREATE_ENTRY_ERROR|CA_CREATE_SIGNING_CERTIFICATE_ERROR|\b(?:E|ERR_PNPM_FETCH_)50[0234]\b/;
 
 /**
  * Check if a failed publish can be retried.
