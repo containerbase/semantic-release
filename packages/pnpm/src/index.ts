@@ -1,5 +1,7 @@
+import { setTimeout } from 'node:timers/promises';
+
 import AggregateError from 'aggregate-error';
-import { execa } from 'execa';
+import { execa, ExecaError } from 'execa';
 import {
   type PrepareContext,
   type PublishContext,
@@ -10,6 +12,26 @@ import getError from './get-error.ts';
 import { getChannel } from './util.ts';
 
 type PluginConfig = unknown;
+
+/** Delays before each publish retry, in milliseconds. */
+// the Sigstore client bundled with pnpm only retries for a few seconds
+const publishRetryDelays = [60_000, 120_000, 240_000];
+
+/**
+ * Transient errors of the Sigstore provenance services and the npm registry, as `E502` or as
+ * `(status 502 Bad Gateway)`.
+ */
+const transientPublishError =
+  /TLOG_CREATE_ENTRY_ERROR|CA_CREATE_SIGNING_CERTIFICATE_ERROR|\bE50[0234]\b|\(status 50[0234]\b/;
+
+/**
+ * Check if a failed publish can be retried.
+ * @param err The error thrown by the publish command.
+ * @returns `true` for a transient error of the provenance services or the registry.
+ */
+function isTransientPublishError(err: unknown): boolean {
+  return err instanceof ExecaError && transientPublishError.test(err.message);
+}
 
 /**
  * Verify that the environment and plugin configuration are ready for a semantic-release run. This
@@ -120,6 +142,14 @@ export async function prepare(
   // prepared = true;
 }
 
+/**
+ * Publish all workspace packages with the next release version, retrying transient errors of the
+ * provenance services or the registry. `pnpm -r publish` skips the versions it finds in the
+ * registry.
+ * @param pluginConfig Plugin configuration object.
+ * @param context Semantic-release provided context.
+ * @returns `false`, the published package data isn't returned yet.
+ */
 export async function publish(
   _pluginConfig: unknown,
   { cwd = '.', env, stderr, stdout, logger, nextRelease: { channel, version } }: PublishContext,
@@ -128,12 +158,25 @@ export async function publish(
 
   logger.log(`Publishing version ${version} to npm registry on dist-tag ${distributionTag}`);
 
-  await execa('pnpm', ['-r', 'publish', '--tag', distributionTag, '--no-git-checks'], {
-    cwd,
-    env,
-    stdout,
-    stderr,
-  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // the error message contains the piped output, see `isTransientPublishError`
+      await execa('pnpm', ['-r', 'publish', '--tag', distributionTag, '--no-git-checks'], {
+        cwd,
+        env,
+        stdout: ['pipe', stdout],
+        stderr: ['pipe', stderr],
+      });
+      break;
+    } catch (err) {
+      const delay = publishRetryDelays[attempt];
+      if (delay === undefined || !isTransientPublishError(err)) {
+        throw err;
+      }
+      logger.warn(`Publishing failed with a transient error, retrying in ${delay / 1000}s`);
+      await setTimeout(delay);
+    }
+  }
 
   // TODO: return published package data if we've a single package
   // https://github.com/semantic-release/npm/blob/40f26b5ae77170f10773d16157fd420712d2e917/lib/get-release-info.js#L10
