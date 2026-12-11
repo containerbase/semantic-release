@@ -13,18 +13,16 @@ import { getChannel } from './util.ts';
 
 type PluginConfig = unknown;
 
-/**
- * Delays before each publish retry, in milliseconds. The Sigstore client bundled with pnpm only
- * retries for a few seconds, an outage of the transparency log lasts longer.
- */
+/** Delays before each publish retry, in milliseconds. */
+// the Sigstore client bundled with pnpm only retries for a few seconds
 const publishRetryDelays = [60_000, 120_000, 240_000];
 
 /**
- * Transient errors of the Sigstore provenance services and the npm registry, which pnpm reports as
- * `E502` on publish and as `ERR_PNPM_FETCH_502` on the version lookup.
+ * Transient errors of the Sigstore provenance services and the npm registry, as `E502` or as
+ * `(status 502 Bad Gateway)`.
  */
 const transientPublishError =
-  /TLOG_CREATE_ENTRY_ERROR|CA_CREATE_SIGNING_CERTIFICATE_ERROR|\b(?:E|ERR_PNPM_FETCH_)50[0234]\b/;
+  /TLOG_CREATE_ENTRY_ERROR|CA_CREATE_SIGNING_CERTIFICATE_ERROR|\bE50[0234]\b|\(status 50[0234]\b/;
 
 /**
  * Check if a failed publish can be retried.
@@ -145,9 +143,9 @@ export async function prepare(
 }
 
 /**
- * Publish all workspace packages with the next release version. Retries transient errors of the
- * provenance services or the registry: `pnpm -r publish` skips the versions already in the
- * registry, so a retry only publishes the packages that failed.
+ * Publish all workspace packages with the next release version, retrying transient errors of the
+ * provenance services or the registry. `pnpm -r publish` skips the versions it finds in the
+ * registry.
  * @param pluginConfig Plugin configuration object.
  * @param context Semantic-release provided context.
  * @returns `false`, the published package data isn't returned yet.
